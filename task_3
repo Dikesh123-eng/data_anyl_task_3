@@ -1,0 +1,157 @@
+import os
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+import plotly.express as px
+
+# --- 0. Setup & Load Cleaned Data ---
+os.makedirs("reports/figures", exist_ok=True)
+os.makedirs("dashboards", exist_ok=True)
+
+# Replace with your actual cleaned dataset path in data/
+DATA_PATH = "data/cleaned_data.csv"
+
+if os.path.exists(DATA_PATH):
+    df = pd.read_csv(DATA_PATH)
+else:
+    # Fallback sample dataset so you can test immediately if file path differs
+    rng = np.random.default_rng(42)
+    dates = pd.date_range("2025-01-01", periods=300, freq="D")
+    df = pd.DataFrame({
+        "Order_Date": rng.choice(dates, size=500),
+        "Category": rng.choice(["Technology", "Furniture", "Office Supplies"], size=500),
+        "Region": rng.choice(["North", "South", "East", "West"], size=500),
+        "State": rng.choice(["Maharashtra", "Delhi", "Karnataka", "Bihar", "Tamil Nadu"], size=500),
+        "Customer_ID": [f"CUST-{i:03d}" for i in rng.integers(1, 80, size=500)],
+        "Product_Name": rng.choice([f"Product {c}" for c in "ABCDEFGHIJKLMNO"], size=500),
+        "Sales": np.round(rng.gamma(shape=2.5, scale=400, size=500), 2),
+        "Profit": np.round(rng.normal(loc=120, scale=180, size=500), 2),
+        "Quantity": rng.integers(1, 10, size=500),
+    })
+
+# Standardize date column if present
+date_cols = [c for c in df.columns if "date" in c.lower()]
+if date_cols:
+    date_col = date_cols[0]
+    df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
+    df["Year_Month"] = df[date_col].dt.to_period("M").astype(str)
+else:
+    date_col = None
+    df["Year_Month"] = "Period 1"
+
+num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+cat_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
+
+sales_col = next((c for c in num_cols if "sale" in c.lower() or "revenue" in c.lower() or "amount" in c.lower()), num_cols[0])
+cat_col = next((c for c in cat_cols if "categ" in c.lower() or "segment" in c.lower() or "contract" in c.lower()), cat_cols[0])
+second_num = num_cols[1] if len(num_cols) > 1 else sales_col
+third_num = num_cols[2] if len(num_cols) > 2 else sales_col
+
+sns.set_theme(style="whitegrid")
+
+# --- 1. MATPLOTLIB PLOTS (Line, Bar, Scatter, Histogram) ---
+# Line chart (trend over time)
+monthly_trend = df.groupby("Year_Month", as_index=False)[sales_col].sum().sort_values("Year_Month")
+plt.figure(figsize=(10, 5))
+plt.plot(monthly_trend["Year_Month"], monthly_trend[sales_col], marker="o", linewidth=2)
+plt.title(f"{sales_col} Trend Over Time")
+plt.xlabel("Month")
+plt.ylabel(sales_col)
+plt.xticks(rotation=45)
+plt.tight_layout()
+plt.savefig("reports/figures/matplotlib_line_trend.png", dpi=300)
+plt.close()
+
+# Bar chart (categorical comparison)
+cat_summary = df.groupby(cat_col, as_index=False)[sales_col].sum().sort_values(sales_col, ascending=False)
+plt.figure(figsize=(8, 5))
+plt.bar(cat_summary[cat_col].astype(str), cat_summary[sales_col])
+plt.title(f"Total {sales_col} by {cat_col}")
+plt.xlabel(cat_col)
+plt.ylabel(sales_col)
+plt.xticks(rotation=25)
+plt.tight_layout()
+plt.savefig("reports/figures/matplotlib_bar_category.png", dpi=300)
+plt.close()
+
+# Scatter plot
+plt.figure(figsize=(8, 5))
+plt.scatter(df[sales_col], df[second_num], alpha=0.6)
+plt.title(f"{second_num} vs {sales_col}")
+plt.xlabel(sales_col)
+plt.ylabel(second_num)
+plt.tight_layout()
+plt.savefig("reports/figures/matplotlib_scatter.png", dpi=300)
+plt.close()
+
+# Histogram
+plt.figure(figsize=(8, 5))
+plt.hist(df[sales_col].dropna(), bins=25, edgecolor="black", alpha=0.8)
+plt.title(f"Distribution of {sales_col}")
+plt.xlabel(sales_col)
+plt.ylabel("Frequency")
+plt.tight_layout()
+plt.savefig("reports/figures/matplotlib_histogram.png", dpi=300)
+plt.close()
+
+# --- 2. SEABORN PLOTS (Heatmap, Pairplot, Boxenplot) ---
+# Correlation Heatmap
+if len(num_cols) >= 2:
+    plt.figure(figsize=(8, 6))
+    corr = df[num_cols].corr(numeric_only=True)
+    sns.heatmap(corr, annot=True, fmt=".2f", cmap="coolwarm", square=True)
+    plt.title("Correlation Heatmap")
+    plt.tight_layout()
+    plt.savefig("reports/figures/seaborn_heatmap.png", dpi=300)
+    plt.close()
+
+# Boxenplot
+plt.figure(figsize=(9, 5))
+sns.boxenplot(data=df, x=cat_col, y=sales_col)
+plt.title(f"Boxen Distribution of {sales_col} across {cat_col}")
+plt.xticks(rotation=25)
+plt.tight_layout()
+plt.savefig("reports/figures/seaborn_boxenplot.png", dpi=300)
+plt.close()
+
+# Pairplot (up to 4 numeric columns to keep rendering fast)
+pair_cols = num_cols[:4]
+if len(pair_cols) >= 2:
+    hue_col = cat_col if df[cat_col].nunique() <= 6 else None
+    pair_grid = sns.pairplot(df[pair_cols + ([hue_col] if hue_col else [])].dropna(), hue=hue_col)
+    pair_grid.fig.suptitle("Pairplot of Key Numeric Variables", y=1.02)
+    pair_grid.savefig("reports/figures/seaborn_pairplot.png", dpi=200)
+    plt.close("all")
+
+# --- 3. INTERACTIVE PLOTLY CHARTS (Saved as HTML) ---
+fig_bar = px.bar(
+    cat_summary,
+    x=cat_col,
+    y=sales_col,
+    color=cat_col,
+    title=f"Interactive {sales_col} by {cat_col}"
+)
+fig_bar.write_html("dashboards/plotly_category_bar.html")
+
+fig_line = px.line(
+    monthly_trend,
+    x="Year_Month",
+    y=sales_col,
+    markers=True,
+    title=f"Interactive Monthly {sales_col} Trend"
+)
+fig_line.write_html("dashboards/plotly_monthly_trend.html")
+
+fig_scatter = px.scatter(
+    df,
+    x=sales_col,
+    y=second_num,
+    color=cat_col,
+    size=third_num if (df[third_num].min() > 0) else None,
+    hover_data=df.columns[:4].tolist(),
+    title=f"Interactive {second_num} vs {sales_col}"
+)
+fig_scatter.write_html("dashboards/plotly_scatter_overview.html")
+
+print("Task 3 Python visualizations exported successfully!")
